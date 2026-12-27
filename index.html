@@ -35,11 +35,15 @@ header h1{font-size:clamp(32px,5vw,50px)}header p{margin:6px 0 18px;max-width:60
 #hits h3{padding:12px 14px 6px;font-size:20px;color:var(--rt);background:var(--pan)}#hits small{font-weight:500}
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px}.chips span{width:100%;font-weight:600}
 .chips button{min-height:44px;min-width:44px;padding:0 12px;border:0;border-radius:6px;background:#ffffff24;color:#fff;cursor:pointer}.chips button:hover{background:#ffffff40}.chips button[aria-pressed=true]{background:#fff;color:#8f1530;font-weight:600}
+.mode{display:flex;gap:22px;margin-bottom:16px;border-bottom:1px solid #ffffff59}
+.mode button{min-height:46px;padding:0;margin-bottom:-1px;border:0;border-bottom:4px solid transparent;background:none;color:#fff;font:600 clamp(20px,2.4vw,24px)/1.1 "Barlow Condensed","Arial Narrow",sans-serif;cursor:pointer}
+.mode button[aria-pressed=true]{border-color:#ffd23f}
 #st{display:block;margin-top:8px;color:#fff}
 </style>
 <header><div class="w">
 <h1>Combien de taxes pour ce véhicule ?</h1>
 <p>TMC et taxe annuelle en Wallonie, à Bruxelles et en Flandre.</p>
+<div class="mode" id="mode" role="group" aria-label="Façon de calculer"><button type="button" data-m="0">Chercher mon véhicule</button><button type="button" data-m="1">Calcul manuel</button></div>
 <div class="types" id="types" role="group" aria-label="Type de véhicule"></div>
 <div class="plate" id="plate"><b aria-hidden="true">B</b><select id="brand" aria-label="Marque"><option value="">Marque</option></select><select id="yr" aria-label="Année du véhicule"><option value="">Année</option></select><input id="q" type="search" autocomplete="off" aria-label="Rechercher un véhicule" placeholder="golf 1.5 110kw 2021"></div>
 <div id="ch" hidden></div><div id="hits" hidden></div><small id="st" role="status">Chargement de la base de véhicules…</small>
@@ -71,11 +75,13 @@ details summary::before{content:"+";width:1.1em;font-weight:600}details[open]>su
 .f{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr));gap:16px 20px;margin-top:18px}
 .f label{display:block;font-weight:500}.f input:not([type=checkbox]),.f select{display:block;width:100%;height:46px;margin-top:4px;padding:0 10px;border:1.5px solid light-dark(#b58d97,#7d5560);border-radius:6px;background:var(--bg)}
 .f small{display:block;margin-top:3px;font-weight:400}.f small.e{color:var(--rt);font-weight:600}
+.act{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:20px}.act p{flex:1 1 260px;font-weight:600}
+.act button{min-height:46px;padding:0 18px;border:1.5px solid var(--rt);border-radius:6px;background:none;color:var(--rt);font-weight:600;cursor:pointer}.act #see{background:var(--ruby);border-color:var(--ruby);color:#fff}
 .ck{display:flex!important;gap:10px;align-items:flex-start;min-height:44px}.ck input{width:22px;height:22px;flex:none;accent-color:#8f1530}
 </style>
-<section id="form"><div class="w"><h2>Vérifie avec la carte grise</h2>
-<p style="max-width:70ch">La base donne des moyennes par version. Corrige les cases avec ton certificat d'immatriculation : le résultat suit tout de suite.</p>
-<div class="f" id="fields"></div></div></section>
+<section id="form"><div class="w"><h2 id="fh">Vérifie avec la carte grise</h2>
+<p id="fp" style="max-width:70ch">La base donne des moyennes par version. Corrige les cases avec ton certificat d'immatriculation : le résultat suit tout de suite.</p>
+<div class="f" id="fields"></div><div class="act" id="act" hidden><p id="todo" role="status"></p><button type="button" id="see">Voir le résultat</button><button type="button" id="clr">Tout effacer</button></div></div></section>
 
 <style>
 #db{padding-block:clamp(22px,3vw,40px)}#db .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:26px 40px;margin-top:16px}
@@ -273,37 +279,41 @@ const TY=[['car','Voiture','P'],['moto','Moto','M'],['van','Camionnette','B'],['
 const FU={B:'Essence',BH:'Essence hybride',BP:'Essence hybride rechargeable',D:'Diesel',DH:'Diesel hybride',DP:'Diesel hybride rechargeable',L:'LPG',C:'CNG',CB:'CNG + essence',E:'Électrique',H:'Hydrogène'};
 const NAME={cc:'la cylindrée',kw:'la puissance',co2:'le CO₂',co2w:'le CO₂ réduit',mma:'la masse maximale'};
 let S={type:'car',en:'B',name:'',ex:1,first:'2022-06-15',reg:TODAY,cc:1498,kw:110,co2:'',norm:'W',co2w:'',mma:'',euro:6,dpf:false,biz:false,lease:false,oplate:false,fam:'',db:null,t:{},ed:{}};
-let R=[],ready=false;
+const INIT={...S},stash={};let R=[],ready=false;
+// Saisie manuelle : rien n'est prerempli, sauf la date d'immatriculation
+const blank=(t,first='')=>({...INIT,type:t,man:1,ex:0,en:'',first:['trailer','caravan'].includes(t)?TODAY:first,cc:'',kw:'',euro:first?euroOf(first):'',biz:t=='van'||t=='pickup',noco2:false,db:null,t:{},ed:{}});
 const FL=[
  ['first','Première mise en circulation','date','Case B'],['reg','Immatriculation à ton nom','date','Date prévue ou réelle'],
- ['en','Énergie','sel','Case P.3',Object.entries(FU)],['cc','Cylindrée (cm³)','num','Case P.1'],['kw','Puissance (kW)','num','Case P.2'],
+ ['en','Énergie','sel','Case P.3',[['','Choisis…'],...Object.entries(FU)]],['cc','Cylindrée (cm³)','num','Case P.1'],['kw','Puissance (kW)','num','Case P.2'],
  ['co2w','CO₂ réduit de l\'hybride (g/km)','num','Case V.7, valeur pondérée. Sert en Flandre'],['co2','CO₂ (g/km)','num','Case V.7, valeur combinée'],['norm','Norme du CO₂','sel','WLTP pour les voitures récentes',[['W','WLTP'],['N','NEDC']]],
  ['mma','Masse maximale autorisée (kg)','num','Case F'],
- ['euro','Norme Euro','sel','Case V.9',[6,5,4,3,2,1,0].map(x=>[x,'Euro '+x])],
+ ['euro','Norme Euro','sel','Case V.9',[['','Choisis…'],...[6,5,4,3,2,1,0].map(x=>[x,'Euro '+x])]],
  ['fam','Réduction familiale (Wallonie)','sel','Un seul véhicule par ménage, sous conditions',[['','Aucune'],['N','Famille nombreuse'],['M','Famille monoparentale']]],
- ['dpf','Filtre à particules','ck','Compte pour un diesel Euro 3 ou 4 en Flandre'],['biz','Au nom d\'une entreprise ou d\'un indépendant','ck','Numéro BCE'],['lease','Voiture en leasing','ck','Au nom de la société de leasing'],['oplate','Plaque ancêtre (O)','ck','À partir de 30 ans']];
+ ['noco2','Je ne connais pas le CO₂','ck','Estimation avec la formule officielle flamande'],['dpf','Filtre à particules','ck','Compte pour un diesel Euro 3 ou 4 en Flandre'],['biz','Au nom d\'une entreprise ou d\'un indépendant','ck','Numéro BCE'],['lease','Voiture en leasing','ck','Au nom de la société de leasing'],['oplate','Plaque ancêtre (O)','ck','À partir de 30 ans']];
 $('fields').innerHTML=FL.map(([k,l,t,h,o])=>`<div id="w-${k}">`+(t=='ck'?`<label class="ck"><input type="checkbox" id="${k}"><span>${l}<small>${h}</small></span></label>`:`<label for="${k}">${l}</label>`+(t=='sel'?`<select id="${k}">${o.map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('')}</select>`:`<input id="${k}" type="${t=='date'?'date':'number'}" ${t=='num'?'min="0" inputmode="decimal"':'min="1900-01-01" max="2030-12-31"'}>`)+`<small id="h-${k}">${h}</small>`)+'</div>').join('');
 $('types').innerHTML=TY.map(t=>`<button type="button" data-t="${t[0]}">${t[1]}</button>`).join('');
-const fuel=()=>S.en=='CB'?'C':S.en[0],hyb=()=>'HP'.includes(S.en[1]||'-')?S.en[1]:'',ev=()=>S.en=='E'||S.en=='H';
+const fuel=()=>S.en=='CB'?'C':S.en[0]||'',hyb=()=>'HP'.includes(S.en[1]||'-')?S.en[1]:'',ev=()=>S.en=='E'||S.en=='H';
 const eu=()=>S.euro===''||S.euro==null?euroOf(S.first):+S.euro;
 // Remplit CO2, norme, masse depuis la base tant que l'utilisateur n'a pas corrigé la case
 function auto(){const d=S.db||{};if(!S.ed.norm)S.norm=S.first>='2021-01-01'?'W':'N';const W=S.norm=='W',cc=+S.cc,kw=+S.kw;
  if(ev()){if(!S.ed.co2)S.co2='';return}
- if(!S.ed.co2){const x=W?d.cw:d.cn;S.t.co2=x?'':'est';S.co2=x||((S.type=='moto')?'':cc>0&&(W?kw>0:true)?(W?defWltp(fuel(),cc,kw):defNedc(fuel(),cc,eu())):'');if(S.type=='mh'&&!S.ed.co2)S.co2=''}
+ if(!S.ed.co2&&S.man&&(!S.noco2||!S.en||!S.first)){S.co2='';S.t.co2=''}else if(!S.ed.co2){const x=W?d.cw:d.cn;S.t.co2=x?'':'est';S.co2=x||((S.type=='moto')?'':cc>0&&(W?kw>0:true)?(W?defWltp(fuel(),cc,kw):defNedc(fuel(),cc,eu())):'');if(S.type=='mh'&&!S.ed.co2)S.co2=''}
  if(!S.ed.co2w){const x=hyb()=='P'?(W?d.gw||d.gn:d.gn||d.gw):'';S.co2w=x||''}}
-const VIS={car:'first reg en cc kw co2 norm co2w mma euro fam dpf lease oplate biz',moto:'first reg en cc kw oplate',van:'first reg en cc kw co2 norm co2w mma euro dpf biz lease oplate',pickup:'first reg en cc kw co2 norm co2w mma euro dpf biz lease oplate',mh:'first reg en cc kw co2 mma biz oplate',trailer:'mma lease',caravan:''};
+const VIS={car:'first reg en cc kw co2 norm co2w noco2 mma euro fam dpf lease oplate biz',moto:'first reg en cc kw oplate',van:'first reg en cc kw co2 norm co2w noco2 mma euro dpf biz lease oplate',pickup:'first reg en cc kw co2 norm co2w noco2 mma euro dpf biz lease oplate',mh:'first reg en cc kw co2 mma biz oplate',trailer:'mma lease',caravan:''};
 const num=x=>x===''||x==null?'':+x;
 const money=x=>x.toLocaleString('fr-BE',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
 function show(sync){auto();
  for(const b of $('types').children)b.setAttribute('aria-pressed',b.dataset.t==S.type);
- const car=TY.find(t=>t[0]==S.type)[2];$('plate').hidden=!car;$('st').hidden=!car;if(!car)$('hits').hidden=$('ch').hidden=true;
- const vis=VIS[S.type].split(' '),old=S.first<=`${+S.reg.slice(0,4)-30}${S.reg.slice(4)}`||S.oplate;
- for(const [k,,t,h] of FL){let v=vis.includes(k);if(ev()&&'cc co2 norm co2w euro dpf'.includes(k)&&k!='en')v=false;if(k=='co2w')v=v&&hyb()=='P';if(k=='dpf')v=v&&fuel()=='D'&&(eu()==3||eu()==4);if(k=='oplate')v=v&&old;if(k=='fam')v=v&&!S.biz&&!S.lease;$('w-'+k).hidden=!v;
+ const car=TY.find(t=>t[0]==S.type)[2];$('plate').hidden=$('st').hidden=!car||!!S.man;if(!car||S.man)$('hits').hidden=$('ch').hidden=true;
+ layout();
+ const vis=VIS[S.type].split(' '),old=S.first&&(S.first<=`${+S.reg.slice(0,4)-30}${S.reg.slice(4)}`||S.oplate);
+ for(const [k,,t,h] of FL){let v=vis.includes(k);if(ev()&&['cc','co2','norm','co2w','noco2','euro','dpf'].includes(k)&&k!='en')v=false;if(k=='noco2')v=v&&S.man;if(k=='co2w')v=v&&hyb()=='P';if(k=='dpf')v=v&&fuel()=='D'&&(eu()==3||eu()==4);if(k=='oplate')v=v&&old;if(k=='fam')v=v&&!S.biz&&!S.lease;$('w-'+k).hidden=!v;
   const e=$(k);if(t=='ck')e.checked=!!S[k];else if(sync||document.activeElement!==e)e.value=S[k]??'';
-  const s=$('h-'+k);if(s){let m=h,r=0;if(k=='co2'&&S.t.co2=='est'&&!S.ed.co2&&S.co2!==''){m=hyb()=='P'?'Sert en Wallonie seulement. Estimation : prends la valeur combinée non pondérée du certificat de conformité (49.4)':'Estimation officielle par défaut, à remplacer par la case V.7';r=1}else if(k=='co2'&&hyb()=='P')m='Sert en Wallonie seulement : valeur combinée non pondérée';if(k=='kw'&&ev()&&S.db)m='À vérifier : case P.2';if(k=='reg'&&S.reg<'2026-07-01'){m='Les tarifs 2026-2027 sont appliqués';r=1}if(k=='reg'&&S.reg>'2027-06-30'){m='Tarifs après juin 2027 pas encore publiés';r=1}if(k=='first'&&S.db&&!S.ed.first){m=S.db.y?`Année ${S.db.y} : mets la date exacte de la carte grise`:S.db.y0==S.db.y1?`Vendu en ${S.db.y0} : indique la vraie date`:`Vendu de ${S.db.y0} à ${S.db.y1} : indique la vraie date`;r=1}s.textContent=m;s.className=r?'e':''}}
+  const s=$('h-'+k);if(s){let m=h,r=0;if(k=='co2'&&S.t.co2=='est'&&!S.ed.co2&&S.co2!==''){m=hyb()=='P'?'Sert en Wallonie seulement. Estimation : prends la valeur combinée non pondérée du certificat de conformité (49.4)':'Estimation officielle par défaut, à remplacer par la case V.7';r=1}else if(k=='co2'&&hyb()=='P')m='Sert en Wallonie seulement : valeur combinée non pondérée';if(S.man&&k=='euro'&&S.first&&!S.ed.euro)m='Déduit de la date. Vérifie la case V.9';if(S.man&&k=='norm'&&!S.ed.norm)m='Déduit de la date. À partir de 2021 : WLTP';if(k=='kw'&&ev()&&S.db)m='À vérifier : case P.2';if(k=='reg'&&S.reg<'2026-07-01'){m='Les tarifs 2026-2027 sont appliqués';r=1}if(k=='reg'&&S.reg>'2027-06-30'){m='Tarifs après juin 2027 pas encore publiés';r=1}if(k=='first'&&S.db&&!S.ed.first){m=S.db.y?`Année ${S.db.y} : mets la date exacte de la carte grise`:S.db.y0==S.db.y1?`Vendu en ${S.db.y0} : indique la vraie date`:`Vendu de ${S.db.y0} à ${S.db.y1} : indique la vraie date`;r=1}s.textContent=m;s.className=r?'e':''}}
  if(!$('w-lease').hidden)$('w-lease').querySelector('span').firstChild.data=S.type=='trailer'?'Remorque en leasing':'Véhicule en leasing';
  $('w-co2').querySelector('label').textContent=hyb()=='P'?'CO₂ batterie vide (g/km)':'CO₂ (g/km)';
- $('nm').textContent=S.name||TY.find(t=>t[0]==S.type)[1];
+ $('nm').textContent=S.name||(S.man?'Calcul manuel : ':'')+TY.find(t=>t[0]==S.type)[1];
+ if(S.man&&todo(vis))return;
  const v={type:S.type,fuel:fuel(),hyb:hyb(),bi:S.en=='CB',first:S.first,reg:S.reg,cc:num(S.cc),kw:num(S.kw),co2:num(S.co2),norm:S.norm,co2w:num(S.co2w),mma:num(S.mma),euro:eu(),dpf:S.dpf,biz:S.biz||S.lease,lease:S.lease,oplate:S.oplate,fam:S.fam};
  if(!/^\d{4}-\d\d-\d\d$/.test(v.first)||!/^\d{4}-\d\d-\d\d$/.test(v.reg)||v.first>v.reg&&!['trailer','caravan'].includes(S.type)){$('sub').textContent='';$('regs').innerHTML='<p class="miss" style="padding:16px 0">Vérifie les dates : la première mise en circulation doit précéder l\'immatriculation.</p>';$('bars').innerHTML='';return}
  const o=calc(v),tr=['trailer','caravan'].includes(S.type);
@@ -320,11 +330,24 @@ function show(sync){auto();
  const T=RG.map(([k,n])=>[n,o[k].tmc,o[k].tc]),mx=Math.max(1,...T.map(t=>(t[1]||0)+5*(t[2]||0)));
  $('bars').innerHTML=T.map(([n,a,b])=>a==null||b==null?`<div><span>${n}</span><small>Données incomplètes</small><b>—</b></div>`:`<div><span>${n}</span><i title="TMC ${money(a)}, 5 ans ${money(5*b)}"><u style="width:${a/mx*100}%"></u><s style="width:${5*b/mx*100}%"></s></i><b>${Math.round(a+5*b).toLocaleString('fr-BE')} €</b></div>`).join('')+'<small>Foncé : TMC. Clair : cinq années de taxe annuelle.</small>';
  save()}
+// Etapes restantes de la saisie manuelle ; true si le calcul ne peut pas encore commencer
+const NEED={first:'première mise en circulation',reg:'immatriculation à ton nom',en:'énergie',cc:'cylindrée',kw:'puissance',co2w:'CO₂ réduit',co2:'CO₂',mma:'masse maximale'};
+function todo(vis){const l=Object.keys(NEED).filter(k=>vis.includes(k)&&!$('w-'+k).hidden&&(S[k]===''||S[k]==null)&&!(k=='co2'&&S.type=='mh'));
+ $('todo').textContent=l.length?'Encore à remplir : '+l.map(k=>NEED[k]).join(', ')+'.':S.type=='caravan'?'Rien à encoder : c\'est un forfait.':'Tout est rempli.';
+ if(!l.some(k=>['first','reg','en'].includes(k)))return false;
+ $('sub').textContent='';$('regs').innerHTML='<p style="padding:16px 0;grid-column:1/-1">Le résultat s\'affiche ici dès que tu as rempli les dates et l\'énergie.</p>';$('bars').innerHTML='';save();return true}
+function layout(){const m=!!S.man;for(const x of $('mode').children)x.setAttribute('aria-pressed',!!+x.dataset.m==m);$('act').hidden=!m;
+ const main=$('res').parentNode,first=main.firstElementChild==$('form')||$('form').compareDocumentPosition($('res'))&4;if(m&&!first)main.insertBefore($('form'),$('res'));if(!m&&first)main.insertBefore($('form'),$('res').nextSibling);
+ $('fh').textContent=m?'Encode ton véhicule':'Vérifie avec la carte grise';
+ $('fp').textContent=m?'Recopie les cases de ton certificat d\'immatriculation. La lettre sous chaque question dit où regarder.':'La base donne des moyennes par version. Corrige les cases avec ton certificat d\'immatriculation : le résultat suit tout de suite.'}
+$('mode').addEventListener('click',e=>{const m=e.target.dataset.m;if(m==null||+m==+!!S.man)return;stash[S.man?1:0]=S;S=stash[m]||(+m?blank(S.type):example());$('q').value=$('brand').value=$('yr').value='';flt={g:'',f:'',c:''};brands();find();show(1)});
+const go=i=>$(i).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+$('see').addEventListener('click',()=>go('res'));$('clr').addEventListener('click',()=>{S=blank(S.type);show(1);go('form')});
 let sv;const save=()=>{clearTimeout(sv);sv=setTimeout(()=>{try{localStorage.setItem('taxauto',JSON.stringify(S))}catch{}},300)};
 $('regs').addEventListener('toggle',e=>{if(e.target.dataset?.k)S['o'+e.target.dataset.k]=e.target.open},true);
-$('fields').addEventListener('input',e=>{const k=e.target.id,f=FL.find(x=>x[0]==k);if(!f)return;const v=f[2]=='ck'?e.target.checked:f[2]=='num'?num(e.target.value):e.target.value;S[k]=v;S.ed[k]=1;S.ex=0;
+$('fields').addEventListener('input',e=>{const k=e.target.id,f=FL.find(x=>x[0]==k);if(!f)return;const v=f[2]=='ck'?e.target.checked:f[2]=='num'?num(e.target.value):e.target.value;S[k]=v;S.ed[k]=1;S.ex=0;if(k=='noco2'&&v){S.ed.co2=0;S.co2=''}if(k=='co2')S.noco2=false;
  if(k=='first'&&!S.db&&!S.ed.euro&&v)S.euro=euroOf(v);show()});
-$('types').addEventListener('click',e=>{const t=e.target.dataset.t;if(!t||t==S.type)return;const keep={type:t,reg:S.reg,first:S.first};S={...S,...keep,name:'',ex:0,db:null,t:{},ed:{},cc:'',kw:'',co2:'',co2w:'',mma:'',en:t=='mh'||t=='van'||t=='pickup'?'D':'B',euro:euroOf(S.first),biz:t=='van'||t=='pickup',lease:false,oplate:false,fam:'',dpf:false};$('q').value='';$('brand').value='';$('yr').value='';flt={g:'',f:'',c:''};brands();find();show(1)});
+$('types').addEventListener('click',e=>{const t=e.target.dataset.t;if(!t||t==S.type)return;if(S.man){S=blank(t,['trailer','caravan'].includes(S.type)?'':S.first);show(1);return}const keep={type:t,reg:S.reg,first:S.first};S={...S,...keep,name:'',ex:0,db:null,t:{},ed:{},cc:'',kw:'',co2:'',co2w:'',mma:'',en:t=='mh'||t=='van'||t=='pickup'?'D':'B',euro:euroOf(S.first),biz:t=='van'||t=='pickup',lease:false,oplate:false,fam:'',dpf:false};$('q').value='';$('brand').value='';$('yr').value='';flt={g:'',f:'',c:''};brands();find();show(1)});
 const nrm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const cls=()=>TY.find(t=>t[0]==S.type)[2];
 const lit=c=>c?(c/1000).toFixed(1):'';
@@ -356,7 +379,7 @@ function find(){const q=nrm($('q').value).replace(/,/g,'.').replace(/(\d+)\s+(kw
  if(browse&&!flt.g&&gs.length>1){$('hits').hidden=true;return}
  if(browse){const ix=Object.fromEntries(FG.map((x,i)=>[x[0],i]));hit.sort((x,y)=>ix[fg(x.f)]-ix[fg(y.f)]||nat(x.m,y.m)||x.kw-y.kw||y.y1-x.y1)}else hit.sort((x,y)=>y.n-x.n);
  const mx=browse?400:80;let last='';
- $('hits').hidden=false;$('hits').innerHTML=hit.length?hit.slice(0,mx).map((r,i)=>{const k=fg(r.f),h=browse&&k!=last?`<h3>${FG.find(x=>x[0]==k)[1]}</h3>`:'';last=k;return h+row(r,i)}).join('')+(hit.length>mx?`<p><small>${hit.length} versions trouvées. Ajoute l'année, le moteur ou la puissance pour affiner.</small></p>`:''):'<p>Aucune version trouvée. Encode directement les données de la carte grise plus bas.</p>'}
+ $('hits').hidden=false;$('hits').innerHTML=hit.length?hit.slice(0,mx).map((r,i)=>{const k=fg(r.f),h=browse&&k!=last?`<h3>${FG.find(x=>x[0]==k)[1]}</h3>`:'';last=k;return h+row(r,i)}).join('')+(hit.length>mx?`<p><small>${hit.length} versions trouvées. Ajoute l'année, le moteur ou la puissance pour affiner.</small></p>`:''):'<p>Aucune version trouvée. Utilise « Calcul manuel » en haut de la page.</p>'}
 function pick(r){const known=qy>=r.y0&&qy<=r.y1,gg=flt.c||qg.length?gsel(r)[0]:null,lo=Math.max(r.y0,gg?gg.y0:0),hi=Math.min(r.y1,gg?gg.y1:9999),y=known?qy:Math.max(lo,Math.min(hi,+S.first.slice(0,4)));const lg=gg?[gg]:r.gs.filter(g=>g.y0<=y&&g.y1>=y);const f=y==+S.first.slice(0,4)?S.first:`${y}-06-15`;
  S={...S,ex:0,name:`${r.b} ${r.m}${r.c?' '+r.c:''}${lg.length?' ('+lg.map(g=>codeOf(r,g)).join(' ou ')+')':''}`,en:r.f,cc:r.cc||'',kw:r.kw||'',euro:r.eu===''?euroOf(f):+r.eu,dpf:!!r.dp,mma:r.mma||'',first:f>S.reg?S.reg:f,db:{y:known?qy:0,y0:lo,y1:hi,cn:r.cn,cw:r.cw,gn:r.gn,gw:r.gw},t:{},ed:{}};
  $('hits').hidden=true;$('q').value='';show(1);$('res').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
@@ -369,11 +392,12 @@ const f2=x=>x.toLocaleString('fr-BE',{minimumFractionDigits:2,maximumFractionDig
 $('t1').innerHTML='<thead><tr><th>Cylindrée (cm³)</th><th>CV</th><th>Wallonie, Bruxelles</th><th>Flandre, base + 10 %</th></tr></thead><tbody>'+TC.map((t,i)=>`<tr><td>${i?CVMAX[i-1]+1+' – ':'≤ '}${CVMAX[i]}</td><td>${i+4}</td><td>${f2(t)} €</td><td>${f2(r2(VL[i]*1.1))} €</td></tr>`).join('')+'<tr><td>Par CV au-delà</td><td>&gt; 20</td><td>+ 149,56 €</td><td>+ 149,42 €</td></tr></tbody>';
 $('t2').innerHTML='<thead><tr><th>kW</th><th>CV</th><th>Wallonie</th><th>Bruxelles</th><th>Leasing</th></tr></thead><tbody>'+MBW.map((x,i)=>`<tr><td>${['≤ 70','71 – 85','86 – 100','101 – 110','111 – 120','121 – 155','> 155'][i]}</td><td>${['≤ 8','9 – 10','11','12 – 14','15','16 – 17','> 17'][i]}</td><td>${f2(x)} €</td><td>${f2(BXL[i])} €</td><td>${f2(FED[i])} €</td></tr>`).join('')+'</tbody>';
 $('t3').innerHTML='<thead><tr><th>MMA (kg)</th><th>Base</th><th>MMA (kg)</th><th>Base</th></tr></thead><tbody>'+[...Array(8)].map((_,i)=>'<tr>'+[i,i+8].map(j=>MTM27[j]?`<td>${j<14?(j?MTM27[j-1][0]+1+' – ':'≤ ')+MTM27[j][0]:'> 3100'}</td><td>${MTM27[j][1]} €</td>`:'<td></td><td></td>').join('')+'</tr>').join('')+'</tbody>';
+function example(){const g=R.find(r=>r.b=='VOLKSWAGEN'&&r.m=='GOLF'&&r.cc==1498&&r.f=='B'&&r.kw==110);return{...INIT,t:{},ed:{},...(g?{name:'VOLKSWAGEN GOLF',mma:g.mma,db:{y0:g.y0,y1:g.y1,cn:g.cn,cw:g.cw}}:{})}}
 async function load(){try{const r=await fetch('vehicules.csv');if(!r.ok)throw 0;const rd=r.body.getReader(),dc=new TextDecoder();let s='',n=0;for(;;){const {done,value}=await rd.read();if(done)break;n+=value.length;s+=dc.decode(value,{stream:true});$('st').textContent=`Chargement de la base de véhicules… ${Math.round(n/1024)} Ko`}
  const N=x=>x?+x:'';R=s.trim().split('\n').slice(1).map(l=>{const [t,b,m,cc,f,kw,e,dp,n,y0,y1,mma,cn,cw,gn,gw,c,g]=l.split(',');const fw=nrm(FU[f]||'');return{t,b,m,c,g,cc:N(cc),f,kw:N(kw),eu:e,dp:N(dp),n:+n,y0:+y0,y1:+y1,mma:N(mma),cn:N(cn),cw:N(cw),gn:N(gn),gw:N(gw),h:' '+nrm(`${b} ${m} ${g} ${c} ${m.replace(/[\s-]/g,'')} ${lit(cc)} ${cc} ${fw}${f[1]=='P'?' plug-in phev':f[1]=='H'?' hybrid mhev':''}`)+(EN[f[0]]||'')+' '}});
  R.forEach(r=>r.gs=gensOf(r));ready=true;$('st').textContent=`${R.length.toLocaleString('fr-BE')} versions : voitures, motos et camionnettes. Choisis marque et année, ou tape « 530e g31 » ou « w213 diesel ».`;brands();
- if(S.ex){const g=R.find(r=>r.b=='VOLKSWAGEN'&&r.m=='GOLF'&&r.cc==1498&&r.f=='B'&&r.kw==110);if(g){const rg=S.reg;S={...S,name:'VOLKSWAGEN GOLF',mma:g.mma,euro:6,db:{y0:g.y0,y1:g.y1,cn:g.cn,cw:g.cw}};show(1)}}else find()}
- catch{$('st').textContent='La base de véhicules n\'a pas pu se charger. Le calcul reste possible avec les données de la carte grise.'}}
+ if(S.ex){S=example();show(1)}else find()}
+ catch{$('st').textContent='La base de véhicules n\'a pas pu se charger. Utilise « Calcul manuel ».'}}
 function start(d){let o=d&&d.type?d:null;if(!o)try{const j=JSON.parse(localStorage.getItem('taxauto')||'null');if(j&&j.type&&!j.ex)o=j}catch{}if(o)S={...S,...o};show(1);load()}
 const hot=window.claude?.hot;hot?.snapshot?.(()=>S);hot?.ready?hot.ready(start):start(hot?.data??{});
 }</script></body></html>
